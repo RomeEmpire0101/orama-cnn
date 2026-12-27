@@ -87,6 +87,7 @@ def load_dataset_config(path: str | Path) -> DatasetConfig:
     if (
         isinstance(ignore_index, bool)
         or not isinstance(ignore_index, int)
+        or ignore_index < 0
         or 0 <= ignore_index < num_classes
     ):
         raise ValueError("ignore_index must be outside the class ID range.")

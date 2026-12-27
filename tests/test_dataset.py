@@ -5,6 +5,7 @@ import torch
 from PIL import Image
 
 from orama.datasets.satellite import SatelliteDataset
+from orama.datasets.transforms import SegmentationTransform
 
 
 def create_sample(
@@ -125,3 +126,22 @@ def test_rejects_different_image_and_mask_dimensions(dataset_dirs):
 
     with pytest.raises(ValueError, match="dimensions"):
         dataset[0]
+
+
+def test_segmentation_transform_crop_padding_and_normalization():
+    transform = SegmentationTransform(
+        crop_size=(4, 4),
+        mean=(0.5, 0.5, 0.5),
+        std=(0.25, 0.25, 0.25),
+        training=False,
+        ignore_index=255,
+    )
+    image = torch.zeros(3, 2, 3)
+    mask = torch.zeros(2, 3, dtype=torch.long)
+
+    transformed_image, transformed_mask = transform(image, mask)
+
+    assert transformed_image.shape == (3, 4, 4)
+    assert transformed_mask.shape == (4, 4)
+    assert transformed_mask.flatten()[-1].item() == 255
+    assert torch.all(transformed_image == -2.0)

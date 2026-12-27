@@ -6,7 +6,13 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from orama.engine import Trainer, compute_iou
+from orama.engine import (
+    Evaluator,
+    SegmentationMetrics,
+    Trainer,
+    compute_iou,
+    load_model_checkpoint,
+)
 
 
 class DummyModel(nn.Module):
@@ -77,6 +83,101 @@ def test_compute_iou_perfect_match():
     assert per_class_iou[0] == 1.0
     assert torch.isnan(per_class_iou[1])
     assert torch.isnan(per_class_iou[2])
+
+
+def test_segmentation_metrics_known_values_and_ignore_index():
+    predictions = torch.tensor([[[0, 1, 255], [1, 1, 0]]])
+    targets = torch.tensor([[[0, 1, 255], [1, 0, 0]]])
+
+    metrics = SegmentationMetrics(num_classes=3, ignore_index=255)
+    metrics.update(predictions, targets)
+    result = metrics.compute()
+
+    assert result["pixel_accuracy"] == pytest.approx(4 / 5)
+    assert result["mean_class_accuracy"] == pytest.approx(5 / 6)
+    assert result["per_class_iou"].tolist()[0:2] == pytest.approx([2 / 3, 2 / 3])
+    assert result["mean_iou"].item() == pytest.approx(2 / 3)
+
+
+def test_segmentation_metrics_accumulate_across_batches():
+    metrics = SegmentationMetrics(num_classes=2)
+    metrics.update(
+        torch.tensor([[[0, 0], [1, 1]]]),
+        torch.tensor([[[0, 0], [1, 1]]]),
+    )
+    metrics.update(
+        torch.tensor([[[1, 1], [0, 0]]]),
+        torch.tensor([[[0, 0], [1, 1]]]),
+    )
+    result = metrics.compute()
+
+    assert result["pixel_accuracy"] == 0.5
+    assert result["mean_iou"].item() == pytest.approx(1 / 3)
+
+
+def test_segmentation_metrics_all_ignored():
+    metrics = SegmentationMetrics(num_classes=3, ignore_index=255)
+    metrics.update(
+        torch.zeros(1, 4, 4, dtype=torch.long),
+        torch.full((1, 4, 4), 255, dtype=torch.long),
+    )
+    result = metrics.compute()
+
+    assert torch.isnan(result["per_class_iou"]).all()
+    assert torch.isnan(result["per_class_accuracy"]).all()
+    assert result["pixel_accuracy"] == 0.0
+    assert result["mean_class_accuracy"] == 0.0
+    assert result["mean_iou"].item() == 0.0
+
+
+def test_evaluator_and_checkpoint_loading(dataloaders):
+    _, val_loader = dataloaders
+    model = DummyModel(num_classes=7)
+
+    evaluator = Evaluator(
+        model=model,
+        num_classes=7,
+        ignore_index=255,
+        device=torch.device("cpu"),
+    )
+    result = evaluator.evaluate(val_loader)
+
+    required_metrics = {
+        "mean_iou",
+        "per_class_iou",
+        "pixel_accuracy",
+        "mean_class_accuracy",
+    }
+    assert required_metrics <= result.keys()
+    assert len(result["per_class_iou"]) == 7
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "model.pth"
+        torch.save({"model_state": model.state_dict(), "epoch": 3}, path)
+        new_model = DummyModel(num_classes=7)
+        checkpoint = load_model_checkpoint(
+            new_model,
+            str(path),
+            torch.device("cpu"),
+        )
+        assert checkpoint["epoch"] == 3
+
+
+def test_load_raw_state_dict_checkpoint(dataloaders):
+    _, val_loader = dataloaders
+    del val_loader
+    model = DummyModel(num_classes=7)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "raw.pth"
+        torch.save(model.state_dict(), path)
+        loaded_model = DummyModel(num_classes=7)
+        result = load_model_checkpoint(
+            loaded_model,
+            str(path),
+            torch.device("cpu"),
+        )
+        assert result["model_state"].keys() == model.state_dict().keys()
 
 
 def test_trainer_initialization(dataloaders):

@@ -6,7 +6,7 @@ from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader
 
-from .metrics import compute_iou
+from .metrics import SegmentationMetrics
 
 
 class Trainer:
@@ -44,8 +44,11 @@ class Trainer:
     def train_epoch(self) -> dict[str, float]:
         self.model.train()
 
+        if len(self.train_loader) == 0:
+            raise ValueError("Training dataloader is empty")
+
         total_loss = 0.0
-        total_miou = 0.0
+        metrics = SegmentationMetrics(self.num_classes, self.ignore_index)
         num_batches = 0
 
         for images, masks in self.train_loader:
@@ -68,19 +71,13 @@ class Trainer:
             self.optimizer.step()
 
             with torch.no_grad():
-                _, miou = compute_iou(
-                    outputs,
-                    masks,
-                    self.num_classes,
-                    self.ignore_index,
-                )
+                metrics.update(outputs, masks)
 
             total_loss += loss.item()
-            total_miou += miou.item()
             num_batches += 1
 
         avg_loss = total_loss / num_batches
-        avg_miou = total_miou / num_batches
+        avg_miou = float(metrics.compute()["mean_iou"].item())
 
         return {"loss": avg_loss, "miou": avg_miou}
 
@@ -88,13 +85,11 @@ class Trainer:
     def validate(self) -> dict[str, float]:
         self.model.eval()
 
+        if len(self.val_loader) == 0:
+            raise ValueError("Validation dataloader is empty")
+
         total_loss = 0.0
-        total_miou = 0.0
-        per_class_iou_sum = torch.zeros(
-            self.num_classes,
-            dtype=torch.float32,
-            device=self.device,
-        )
+        metrics = SegmentationMetrics(self.num_classes, self.ignore_index)
         num_batches = 0
 
         for images, masks in self.val_loader:
@@ -103,28 +98,23 @@ class Trainer:
 
             outputs = self.model(images)
             loss = self.criterion(outputs, masks)
-
-            per_class_iou, miou = compute_iou(
-                outputs,
-                masks,
-                self.num_classes,
-                self.ignore_index,
-            )
+            metrics.update(outputs, masks)
 
             total_loss += loss.item()
-            total_miou += miou.item()
-            
-            per_class_iou_sum += torch.nan_to_num(per_class_iou, nan=0.0)
             num_batches += 1
 
         avg_loss = total_loss / num_batches
-        avg_miou = total_miou / num_batches
-        avg_per_class_iou = (per_class_iou_sum / num_batches).tolist()
+        result = metrics.compute()
+        mean_iou = float(result["mean_iou"].item())
+        per_class_iou = result["per_class_iou"].tolist()
 
         return {
             "loss": avg_loss,
-            "miou": avg_miou,
-            "per_class_iou": avg_per_class_iou,
+            "miou": mean_iou,
+            "per_class_iou": per_class_iou,
+            "pixel_accuracy": float(result["pixel_accuracy"]),
+            "mean_class_accuracy": float(result["mean_class_accuracy"]),
+            "per_class_accuracy": result["per_class_accuracy"].tolist(),
         }
 
     def train(self, num_epochs: int) -> None:

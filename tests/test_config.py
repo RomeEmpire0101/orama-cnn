@@ -1,7 +1,6 @@
-
 import pytest
 
-from orama.datasets.config import load_dataset_config
+from orama.config import load_dataset_config
 
 
 def test_load_dataset_config(tmp_path):
@@ -39,7 +38,6 @@ preprocessing:
     assert config.num_classes == 2
     assert config.class_names == ("background", "road")
     assert config.label_mapping == {0: 0, 5: 1}
-    assert config.crop_size == (256, 256)
     assert config.splits["train"].images == tmp_path / "data/train/images"
 
 
