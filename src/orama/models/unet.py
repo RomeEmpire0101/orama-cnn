@@ -21,7 +21,7 @@ class UNet(nn.Module):
             raise ValueError("num_classes must be positive")
 
         if depth < 2:
-            raise ValueError("U-net depth must be at leats 2")
+            raise ValueError("U-net depth must be at least 2")
 
         if base_channels < 1:
             raise ValueError("base_channels must be positive")
@@ -36,7 +36,11 @@ class UNet(nn.Module):
             for level in range(depth)
         ]
 
-        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.pool = nn.MaxPool2d(
+            kernel_size=2,
+            stride=2,
+            ceil_mode=True
+        )
 
         self.encoder = nn.ModuleList()
         previous_channels = in_channels

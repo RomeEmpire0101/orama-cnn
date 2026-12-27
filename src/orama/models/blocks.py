@@ -15,28 +15,27 @@ class ConvBlock(nn.Module):
 
         self.layers = nn.Sequential(
             nn.Conv2d(
-            in_channels,
-            out_channels,
-            kernel_size=3,
-            padding=1,
-            bias=False
-        ),
-        nn.GroupNorm(_group_count(out_channels), out_channels),
-        nn.ReLU(inplace=True),
+                in_channels,
+                out_channels,
+                kernel_size=3,
+                padding=1,
+                bias=False
+            ),
+            nn.GroupNorm(_group_count(out_channels), out_channels),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(
+                out_channels,
+                out_channels,
+                kernel_size=3,
+                padding=1,
+                bias=False
+            ),
+            nn.GroupNorm(_group_count(out_channels), out_channels),
+            nn.ReLU(inplace=True)
+        )
 
-        nn.Conv2d(
-            out_channels,
-            out_channels,
-            kernel_size=3,
-            padding=1,
-            bias=False
-        ),
-        nn.GroupNorm(_group_count(out_channels), out_channels),
-        nn.ReLU(inplace=True)
-    )
-
-def forward(self, x: torch.Tensor) -> torch.Tensor:
-    return self.layers(x)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.layers(x)
 
 class UpBlock(nn.Module):
     def __init__(
