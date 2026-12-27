@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np 
 import torch
 from PIL import Image
-form torch.utils.data import Dataset
+from torch.utils.data import Dataset
 
 class SatelliteDataset(Dataset):
     def __init__(
@@ -26,8 +26,8 @@ class SatelliteDataset(Dataset):
         if not self.image_dir.is_dir():
             raise FileNotFoundError(f"Image directory not found: {self.image_dir}")
 
-        if not self_mask_dir.is_dir():
-            raise FileNotFoundError(f"Mask Directory not founmd" {self.mask_dir})
+        if not self.mask_dir.is_dir():
+            raise FileNotFoundError(f"Mask Directory not found: {self.mask_dir}")
             
         extensions = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
@@ -39,26 +39,27 @@ class SatelliteDataset(Dataset):
 
         masks = {
             path.stem: path
-            for pathn in self.mask_dir.iterdir()
+            for path in self.mask_dir.iterdir()
             if path.is_file() and path.suffix.lower() in extensions
         }
 
         if not images:
             raise ValueError(f"No images found in {self.image_dir}")
 
-        if images.key() != masks.keys():
+        if images.keys() != masks.keys():
             missing_masks = sorted(images.keys() - masks.keys())
-            missing_images = sorted(images.keys() - images.keys())
+            missing_images = sorted(masks.keys() - images.keys())
 
-            rasie ValueError(
+            raise ValueError(
                 f"Image-mask mismatch. Missing masks: {missing_masks}."
                 f"Missing images: {missing_images}"
             )
 
-        self.sample = [
+        self.samples = [
             (images[name], masks[name])
             for name in sorted(images)
         ]
+
     def __len__(self) -> int:
         return len(self.samples)
 
@@ -74,7 +75,13 @@ class SatelliteDataset(Dataset):
 
         if mask_array.ndim != 2:
             raise ValueError(
-                f"Mask must contain class index in a 1 channel: {mask_path}"
+                f"Mask must be a single channel image: {mask_path}"
+            )
+
+        if image_array.shape[:2] != mask_array.shape[:2]:
+            raise ValueError(
+                f"Image and mask dimensions do not match: "
+                f"{image_path} and {mask_path}"
             )
 
         if self.label_mapping is not None:
