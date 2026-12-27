@@ -1,0 +1,7 @@
+model:
+  architecture: unet
+  in_channels: 3
+  num_classes: 7
+  base_channels: 64
+  depth: 4
+  bilinear: false

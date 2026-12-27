@@ -1,33 +1,39 @@
-dataset:
-  name: custom
-  root: ../data/custom
 
-  num_classes: 8
+dataset:
+  name: loveda
+  root: ../data/LoveDA
+
+  num_classes: 7
   ignore_index: 255
 
   class_names:
-  - background
-  - road
-  - building
-  - vegetation
-  - water
-  - barren_land
-  - agriculture
-  - vehicle
+    - background
+    - building
+    - road
+    - water
+    - barren
+    - forest
+    - agriculture
 
-  label_mapping: null
+  label_mapping:
+    1: 0
+    2: 1
+    3: 2
+    4: 3
+    5: 4
+    6: 5
+    7: 6
 
   splits:
-    train: 
-      images: train/images
-      masks: train/masks
+    train:
+      images: Train/images_png
+      masks: Train/masks_png
 
     validation:
-       images: validation/images
-       masks: validation/masks
+      images: Val/images_png
+      masks: Val/masks_png
 
 preprocessing:
-   crop_size: [256, 256]
-
-   mean: null
-   std: null
+  crop_size: [256, 256]
+  mean: null
+  std: null
