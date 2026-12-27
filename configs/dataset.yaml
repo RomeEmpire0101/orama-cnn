@@ -1,0 +1,33 @@
+dataset:
+  name: custom
+  root: ../data/custom
+
+  num_classes: 8
+  ignore_index: 255
+
+  class_names:
+  - background
+  - road
+  - building
+  - vegetation
+  - water
+  - barren_land
+  - agriculture
+  - vehicle
+
+  label_mapping: null
+
+  splits:
+    train: 
+      images: train/images
+      masks: train/masks
+
+    validation:
+       images: validation/images
+       masks: validation/masks
+
+preprocessing:
+   crop_size: [256, 256]
+
+   mean: null
+   std: null

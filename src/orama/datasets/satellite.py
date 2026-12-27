@@ -1,9 +1,12 @@
-from pathlib import Path 
 
-import numpy as np 
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
 import torch
 from PIL import Image
 from torch.utils.data import Dataset
+
 
 class SatelliteDataset(Dataset):
     def __init__(
@@ -12,23 +15,23 @@ class SatelliteDataset(Dataset):
         mask_dir: str | Path,
         num_classes: int,
         label_mapping: dict[int, int] | None = None,
+        transform: Callable | None = None,
         ignore_index: int = 255,
     ):
         self.image_dir = Path(image_dir)
         self.mask_dir = Path(mask_dir)
         self.num_classes = num_classes
         self.label_mapping = label_mapping
+        self.transform = transform
         self.ignore_index = ignore_index
 
         if num_classes < 1:
-            raise ValueError("num_classes must be positive")
+            raise ValueError("num_classes must be positive.")
 
-        if not self.image_dir.is_dir():
-            raise FileNotFoundError(f"Image directory not found: {self.image_dir}")
+        for directory in (self.image_dir, self.mask_dir):
+            if not directory.is_dir():
+                raise FileNotFoundError(f"Directory not found: {directory}")
 
-        if not self.mask_dir.is_dir():
-            raise FileNotFoundError(f"Mask Directory not found: {self.mask_dir}")
-            
         extensions = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
         images = {
@@ -51,8 +54,8 @@ class SatelliteDataset(Dataset):
             missing_images = sorted(masks.keys() - images.keys())
 
             raise ValueError(
-                f"Image-mask mismatch. Missing masks: {missing_masks}."
-                f"Missing images: {missing_images}"
+                f"Image-mask mismatch. Missing masks: {missing_masks}. "
+                f"Missing images: {missing_images}."
             )
 
         self.samples = [
@@ -74,11 +77,9 @@ class SatelliteDataset(Dataset):
             mask_array = np.asarray(mask)
 
         if mask_array.ndim != 2:
-            raise ValueError(
-                f"Mask must be a single channel image: {mask_path}"
-            )
+            raise ValueError(f"Mask must be single channel: {mask_path}")
 
-        if image_array.shape[:2] != mask_array.shape[:2]:
+        if image_array.shape[:2] != mask_array.shape:
             raise ValueError(
                 f"Image and mask dimensions do not match: "
                 f"{image_path} and {mask_path}"
@@ -111,5 +112,11 @@ class SatelliteDataset(Dataset):
 
         image_tensor = torch.from_numpy(image_array.transpose(2, 0, 1))
         mask_tensor = torch.from_numpy(mask_array)
+
+        if self.transform is not None:
+            image_tensor, mask_tensor = self.transform(
+                image_tensor,
+                mask_tensor,
+            )
 
         return image_tensor, mask_tensor
