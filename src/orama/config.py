@@ -52,6 +52,35 @@ def _statistics(value, name: str) -> tuple[float, ...] | None:
     return result
 
 
+def build_dataset(config: DatasetConfig, split: str):
+    """Build a SatelliteDataset from config for the specified split."""
+    from orama.datasets.satellite import SatelliteDataset
+    from orama.datasets.transforms import SegmentationTransform
+
+    if split not in config.splits:
+        raise ValueError(f"Split '{split}' not found in config")
+
+    split_config = config.splits[split]
+    training = split == "train"
+
+    transform = SegmentationTransform(
+        crop_size=config.crop_size,
+        mean=config.mean,
+        std=config.std,
+        training=training,
+        ignore_index=config.ignore_index,
+    )
+
+    return SatelliteDataset(
+        image_dir=split_config.images,
+        mask_dir=split_config.masks,
+        num_classes=config.num_classes,
+        label_mapping=config.label_mapping,
+        transform=transform,
+        ignore_index=config.ignore_index,
+    )
+
+
 def load_dataset_config(path: str | Path) -> DatasetConfig:
     config_path = Path(path).resolve()
 

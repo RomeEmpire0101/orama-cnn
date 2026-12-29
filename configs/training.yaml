@@ -2,21 +2,17 @@ training:
   num_epochs: 100
   batch_size: 16
   num_workers: 4
+  seed: 42
+  device: auto
 
-  optimizer:
-    name: adamw
-    learning_rate: 0.001
-    weight_decay: 0.0001
+  learning_rate: 0.001
+  weight_decay: 0.01
 
-  scheduler:
-    name: polynomial
-    power: 0.9
-
-  loss:
-    name: cross_entropy
+  scheduler: polynomial
+  scheduler_power: 0.9
 
   max_grad_norm: 1.0
 
-checkpoint:
-  directory: checkpoints
-  save_interval: 10
+  checkpoint:
+    directory: checkpoints
+

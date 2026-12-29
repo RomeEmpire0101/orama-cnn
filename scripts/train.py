@@ -1,113 +1,137 @@
 import argparse
+import random
 from pathlib import Path
 
+import numpy as np
 import torch
-import torch.nn as nn
 import yaml
+from torch import nn
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import CosineAnnealingLR, PolynomialLR
 from torch.utils.data import DataLoader
 
-from orama.config import load_dataset_config
-from orama.datasets.satellite import SatelliteDataset
-from orama.datasets.transforms import SegmentationTransform
+from orama.config import build_dataset, load_dataset_config
 from orama.engine import Trainer
 from orama.models.unet import UNet
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train the ORAMA-CNN model.")
-    parser.add_argument(
-        "--dataset-config",
-        default="configs/dataset.yaml",
-        type=Path,
-    )
-    parser.add_argument(
-        "--model-config",
-        default="configs/model.yaml",
-        type=Path,
-    )
-    parser.add_argument(
-        "--training-config",
-        default="configs/training.yaml",
-        type=Path,
-    )
-    parser.add_argument("--device")
-    parser.add_argument("--resume", type=Path)
-    return parser.parse_args()
 
 
 def load_yaml(path: Path) -> dict:
     with path.open("r", encoding="utf-8") as file:
         config = yaml.safe_load(file)
+
     if not isinstance(config, dict):
-        raise ValueError(f"Invalid configuration: {path}")
+        raise ValueError(f"Invalid configuration file: {path}")
+
     return config
 
 
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def resolve_device(value: str) -> torch.device:
+    if value == "auto":
+        return torch.device(
+            "cuda" if torch.cuda.is_available() else "cpu"
+        )
+
+    device = torch.device(value)
+
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA was requested but is unavailable.")
+
+    return device
+
+
+def build_scheduler(optimizer, config: dict, epochs: int):
+    scheduler_name = config["scheduler"].lower()
+
+    if scheduler_name == "polynomial":
+        return PolynomialLR(
+            optimizer,
+            total_iters=epochs,
+            power=config.get("scheduler_power", 0.9),
+        )
+
+    if scheduler_name == "cosine":
+        return CosineAnnealingLR(
+            optimizer,
+            T_max=epochs,
+        )
+
+    if scheduler_name == "none":
+        return None
+
+    raise ValueError(f"Unsupported scheduler: {scheduler_name}")
+
+
 def main() -> None:
-    args = parse_args()
+    parser = argparse.ArgumentParser(
+        description="Train ORAMA-CNN on LoveDA."
+    )
+    parser.add_argument(
+        "--dataset-config",
+        type=Path,
+        default=Path("configs/dataset.yaml"),
+    )
+    parser.add_argument(
+        "--model-config",
+        type=Path,
+        default=Path("configs/model.yaml"),
+    )
+    parser.add_argument(
+        "--training-config",
+        type=Path,
+        default=Path("configs/training.yaml"),
+    )
+    args = parser.parse_args()
+
     dataset_config = load_dataset_config(args.dataset_config)
     model_config = load_yaml(args.model_config)["model"]
     training_config = load_yaml(args.training_config)["training"]
-    checkpoint_config = load_yaml(args.training_config).get("checkpoint", {})
 
-    if model_config["architecture"] != "unet":
-        raise ValueError("Only the unet architecture is supported")
-    if model_config["in_channels"] != 3:
-        raise ValueError("Training expects RGB images with in_channels=3")
+    epochs = training_config["num_epochs"]
+    batch_size = training_config["batch_size"]
+    seed = training_config.get("seed", 42)
+
+    if epochs < 1 or batch_size < 1:
+        raise ValueError("Epochs and batch size must be positive.")
+
     if model_config["num_classes"] != dataset_config.num_classes:
         raise ValueError(
-            "Model and dataset class counts do not match: "
-            f"{model_config['num_classes']} != {dataset_config.num_classes}"
+            "Model and dataset class counts do not match."
         )
 
-    if args.device:
-        device = torch.device(args.device)
-    else:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    set_seed(seed)
 
-    train_transform = SegmentationTransform(
-        crop_size=dataset_config.crop_size,
-        mean=dataset_config.mean,
-        std=dataset_config.std,
-        training=True,
-        ignore_index=dataset_config.ignore_index,
+    device = resolve_device(
+        training_config.get("device", "auto")
     )
-    validation_transform = SegmentationTransform(
-        crop_size=dataset_config.crop_size,
-        mean=dataset_config.mean,
-        std=dataset_config.std,
-        training=False,
-        ignore_index=dataset_config.ignore_index,
-    )
-    train_split = dataset_config.splits["train"]
-    validation_split = dataset_config.splits["validation"]
-    train_dataset = SatelliteDataset(
-        train_split.images,
-        train_split.masks,
-        dataset_config.num_classes,
-        dataset_config.label_mapping,
-        train_transform,
-        dataset_config.ignore_index,
-    )
-    validation_dataset = SatelliteDataset(
-        validation_split.images,
-        validation_split.masks,
-        dataset_config.num_classes,
-        dataset_config.label_mapping,
-        validation_transform,
-        dataset_config.ignore_index,
-    )
+
+    train_dataset = build_dataset(dataset_config, "train")
+    validation_dataset = build_dataset(dataset_config, "validation")
+
+    num_workers = training_config.get("num_workers", 0)
+
     train_loader = DataLoader(
         train_dataset,
-        batch_size=training_config["batch_size"],
+        batch_size=batch_size,
         shuffle=True,
-        num_workers=training_config["num_workers"],
+        num_workers=num_workers,
+        pin_memory=device.type == "cuda",
     )
+
     validation_loader = DataLoader(
         validation_dataset,
-        batch_size=training_config["batch_size"],
+        batch_size=batch_size,
         shuffle=False,
-        num_workers=training_config["num_workers"],
+        num_workers=num_workers,
+        pin_memory=device.type == "cuda",
     )
 
     model = UNet(
@@ -118,40 +142,26 @@ def main() -> None:
         bilinear=model_config["bilinear"],
     )
 
-    optimizer_config = training_config["optimizer"]
-    if optimizer_config["name"].lower() != "adamw":
-        raise ValueError("Only the adamw optimizer is supported")
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=optimizer_config["learning_rate"],
-        weight_decay=optimizer_config["weight_decay"],
+    criterion = nn.CrossEntropyLoss(
+        ignore_index=dataset_config.ignore_index,
     )
 
-    scheduler_config = training_config["scheduler"]
-    scheduler = None
-    if scheduler_config["name"].lower() == "polynomial":
-        power = scheduler_config["power"]
-        num_epochs = training_config["num_epochs"]
+    optimizer = AdamW(
+        model.parameters(),
+        lr=training_config["learning_rate"],
+        weight_decay=training_config.get("weight_decay", 0.01),
+    )
 
-        def polynomial_decay(current_epoch: int) -> float:
-            progress = current_epoch / max(1, num_epochs)
-            return (1.0 - progress) ** power
+    scheduler = build_scheduler(
+        optimizer,
+        training_config,
+        epochs,
+    )
 
-        scheduler = torch.optim.lr_scheduler.LambdaLR(
-            optimizer,
-            lr_lambda=polynomial_decay,
-        )
-    elif scheduler_config["name"].lower() != "none":
-        raise ValueError("Unsupported scheduler")
-
-    loss_config = training_config["loss"]
-    if loss_config["name"].lower() != "cross_entropy":
-        raise ValueError("Only cross_entropy loss is supported")
-    criterion = nn.CrossEntropyLoss(ignore_index=dataset_config.ignore_index)
-
-    checkpoint_dir = Path(checkpoint_config.get("directory", "checkpoints"))
-    if not checkpoint_dir.is_absolute():
-        checkpoint_dir = Path.cwd() / checkpoint_dir
+    checkpoint_config = training_config.get("checkpoint", {})
+    checkpoint_dir = Path(
+        checkpoint_config.get("directory", "checkpoints")
+    )
 
     trainer = Trainer(
         model=model,
@@ -167,10 +177,7 @@ def main() -> None:
         max_grad_norm=training_config.get("max_grad_norm"),
     )
 
-    if args.resume is not None:
-        trainer.load_checkpoint(str(args.resume))
-
-    trainer.train(training_config["num_epochs"])
+    trainer.train(num_epochs=epochs)
 
 
 if __name__ == "__main__":
